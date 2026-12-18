@@ -1,5 +1,6 @@
 import { SignJWT, jwtVerify, generateKeyPair, exportJWK, type JWK } from 'jose';
 import { v7 as uuidv7 } from 'uuid';
+import { strictJsonParse } from './strict-json.js';
 
 /**
  * Mandate JWT (MJWT) — SOOS governance credential.
@@ -105,6 +106,8 @@ export enum MJWTDenyCode {
   MJWT_CONSENT_ABSENT = 'MJWT_CONSENT_ABSENT',
   MJWT_CONSENT_EXPIRED = 'MJWT_CONSENT_EXPIRED',
   MJWT_CONSENT_SCOPE_VIOLATION = 'MJWT_CONSENT_SCOPE_VIOLATION',
+  /** Not yet in MJWT-04: header or payload is not valid JSON, or repeats a member name (checked after escape decoding). Reported as step 0, before Step 1. */
+  MJWT_MALFORMED = 'MJWT_MALFORMED',
 }
 
 export interface VerificationResult {
@@ -305,7 +308,16 @@ export async function verifyMandate(
   parent?: MJWTClaims,
 ): Promise<VerificationResult> {
   // Steps 1-2 require inspecting the token before full signature verification.
-  const { payload: unverifiedClaims, protectedHeader } = decodeUnverified(token);
+  // Strict decode first: jose's jwtVerify (Step 3) keeps the LAST value of a
+  // duplicated claim, and a first-wins verifier elsewhere would read the same
+  // signed token differently. Reject duplicates before any claim is used.
+  let unverifiedClaims: Record<string, any>;
+  let protectedHeader: Record<string, any>;
+  try {
+    ({ payload: unverifiedClaims, protectedHeader } = decodeUnverified(token));
+  } catch (e) {
+    return fail(0, MJWTDenyCode.MJWT_MALFORMED, e instanceof Error ? e.message : 'malformed token');
+  }
 
   // Step 1 — Audience binding. MUST precede signature verification.
   if (unverifiedClaims.aud !== ctx.gec_instance_id) {
@@ -406,7 +418,8 @@ function decodeUnverified(token: string): { payload: Record<string, any>; protec
   if (!headerB64 || !payloadB64) {
     throw new Error('malformed token: missing header or payload segment');
   }
-  const decode = (b64url: string) => JSON.parse(Buffer.from(b64url, 'base64url').toString('utf8'));
+  const decode = (b64url: string) =>
+    strictJsonParse(Buffer.from(b64url, 'base64url').toString('utf8')) as Record<string, any>;
   return { protectedHeader: decode(headerB64), payload: decode(payloadB64) };
 }
 

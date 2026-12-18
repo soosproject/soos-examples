@@ -19,6 +19,7 @@ import {
 } from '../deps/idp/index.js';
 import { resolveSOType, type MandateBinding } from '../deps/idp/stubs.js';
 import { verifyMandate, type MJWTClaims, type GECVerificationContext } from '../deps/mjwt/index.js';
+import { strictJsonParse } from '../deps/mjwt/strict-json.js';
 import { evaluateCee, type CeeEvaluationInput } from '../deps/cap/cee.js';
 import { evaluateCedarPolicySet, type CedarPolicyResult } from '../deps/cap/cedar-semantics.js';
 import {
@@ -524,7 +525,12 @@ export class AepGec {
 
   private decodeClaims(token: string): MJWTClaims {
     const parts = token.split('.');
-    return JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as MJWTClaims;
+    // Strict: a duplicated claim is a deny, not a silent last-wins (see deps/mjwt/strict-json.ts).
+    try {
+      return strictJsonParse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as MJWTClaims;
+    } catch (e) {
+      throw new AepDenyError('MJWT_MALFORMED', e instanceof Error ? e.message : 'malformed mandate token');
+    }
   }
 
   private revokedJtiSet(): Set<string> {
